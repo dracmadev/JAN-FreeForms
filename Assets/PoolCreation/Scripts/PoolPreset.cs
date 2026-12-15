@@ -17,6 +17,21 @@ namespace PoolCreator
         [Tooltip("Nombre a mostrar en el Dropdown de la UI.")]
         public string displayName = "Piscina";
         public PointData[] points;
+
+        [System.Serializable]
+        public struct StairsData
+        {
+            public bool hasStairs;
+            [Tooltip("Inicio como parámetro del spline (índice de punto + avance), igual que PoolStairsGenerator.startParam.")]
+            public float startParam;
+            public float length;
+            public int stepCount;
+            public float riserHeight;
+            public float treadDepth;
+        }
+
+        [Tooltip("Escalera de obra guardada con el preset (si la tenía).")]
+        public StairsData stairs;
         [Tooltip("Profundidad con la que se genera la piscina al cargar este preset.")]
         public float depth = 1.5f;
 

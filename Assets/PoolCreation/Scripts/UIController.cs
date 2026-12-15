@@ -1,4 +1,5 @@
 using PoolCreator;
+using TMPro;
 using UnityEngine;
 
 public class UIController : MonoBehaviour
@@ -7,10 +8,14 @@ public class UIController : MonoBehaviour
     public GameObject EditionButtons;
     public GameObject EditPool;
     public GameObject EditCorona;
+    [Tooltip("Opcional: panel con los botones/sliders de la escalera de obra (añadir/quitar, posición, largada, peldaños...).")]
+    public GameObject EditStairs;
+    [Tooltip("Opcional: texto del botón que alterna entre la UI de piscina y la de escalera. Se cambia solo a \"Edit Stairs\" / \"Edit Pool\".")]
+    public TMP_Text stairsToggleLabel;
     public PoolBuilderController stateController;
 
     enum Mode { Placing, Editing }
-    enum SubMode { Pool, Corona }
+    enum SubMode { Pool, Corona, Stairs }
 
     private SubMode _subMode = SubMode.Pool;
     private int _lastMode = -1;
@@ -22,6 +27,7 @@ public class UIController : MonoBehaviour
         EditionButtons.SetActive(false);
         EditPool.SetActive(false);
         EditCorona.SetActive(false);
+        if (EditStairs != null) EditStairs.SetActive(false);
     }
 
     private void Update()
@@ -45,6 +51,7 @@ public class UIController : MonoBehaviour
             EditionButtons.SetActive(false);
             EditPool.SetActive(false);
             EditCorona.SetActive(false);
+            if (EditStairs != null) EditStairs.SetActive(false);
         }
         else if (currentMode == (int)Mode.Editing)
         {
@@ -74,10 +81,28 @@ public class UIController : MonoBehaviour
         }
     }
 
+    /// <summary>Un único botón: alterna entre la UI de la escalera y la de la piscina.</summary>
+    public void ToggleStairsEdition()
+    {
+        if (_subMode == SubMode.Stairs) SwapToPoolEdition();
+        else SwapToStairsEdition();
+    }
+
+    public void SwapToStairsEdition()
+    {
+        _subMode = SubMode.Stairs;
+        if (stateController != null && stateController.GetMode() == (int)Mode.Editing)
+        {
+            _lastSubMode = _subMode;
+            ApplyEditionSubMode();
+        }
+    }
+
     private void ApplyEditionSubMode()
     {
-        bool editingCorona = _subMode == SubMode.Corona;
-        if (EditPool != null) EditPool.SetActive(!editingCorona);
-        if (EditCorona != null) EditCorona.SetActive(editingCorona);
+        if (EditPool != null) EditPool.SetActive(_subMode == SubMode.Pool);
+        if (EditCorona != null) EditCorona.SetActive(_subMode == SubMode.Corona);
+        if (EditStairs != null) EditStairs.SetActive(_subMode == SubMode.Stairs);
+        if (stairsToggleLabel != null) stairsToggleLabel.text = _subMode == SubMode.Stairs ? "Edit Pool" : "Edit Stairs";
     }
 }
