@@ -24,10 +24,19 @@ namespace PoolCreator
             public bool hasStairs;
             [Tooltip("Inicio como parámetro del spline (índice de punto + avance), igual que PoolStairsGenerator.startParam.")]
             public float startParam;
+            [Tooltip("Fin como parámetro del spline (0 en presets antiguos: entonces se usa la largada).")]
+            public float endParam;
             public float length;
+            public StairsCornerStyle cornerStyle;
+            public float cornerSize;
             public int stepCount;
             public float riserHeight;
             public float treadDepth;
+            [Tooltip("Pared (0) o curva libre (1).")]
+            public StairsGuideMode mode;
+            [Tooltip("Curva libre: puntos de control relativos a la cuerda inicio→fin (ver StairsDefinition.freeCurvePoints).")]
+            public Vector2 curveControl1;
+            public Vector2 curveControl2;
         }
 
         [Tooltip("Escalera de obra guardada con el preset (si la tenía).")]

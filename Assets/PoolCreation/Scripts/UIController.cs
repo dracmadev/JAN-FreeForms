@@ -52,6 +52,7 @@ public class UIController : MonoBehaviour
             EditPool.SetActive(false);
             EditCorona.SetActive(false);
             if (EditStairs != null) EditStairs.SetActive(false);
+            stateController.SetStairsEditing(false);
         }
         else if (currentMode == (int)Mode.Editing)
         {
@@ -104,5 +105,7 @@ public class UIController : MonoBehaviour
         if (EditCorona != null) EditCorona.SetActive(_subMode == SubMode.Corona);
         if (EditStairs != null) EditStairs.SetActive(_subMode == SubMode.Stairs);
         if (stairsToggleLabel != null) stairsToggleLabel.text = _subMode == SubMode.Stairs ? "Edit Pool" : "Edit Stairs";
+        // Tiradores de inicio/fin de la escalera: solo visibles (y arrastrables) en el panel de escalera.
+        if (stateController != null) stateController.SetStairsEditing(_subMode == SubMode.Stairs);
     }
 }

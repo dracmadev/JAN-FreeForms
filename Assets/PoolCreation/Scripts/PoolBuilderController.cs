@@ -10,7 +10,8 @@ using UnityEditor;
 
 namespace PoolCreator
 {
-    public class PoolBuilderController : MonoBehaviour
+    // La parte de escaleras de obra está en PoolBuilderController.Stairs.cs (misma clase, otro archivo).
+    public partial class PoolBuilderController : MonoBehaviour
     {
         enum Mode { Placing, Editing }
         enum Phase { TopDownEditing, WaitingForArPlacement, ArPlaced }
@@ -357,9 +358,13 @@ namespace PoolCreator
 
         void UpdateEditing()
         {
+            // Tiradores de inicio/fin de la escalera: tienen prioridad sobre los puntos mientras se editan.
+            if (UpdateStairsHandleDrag()) return;
+
             if (PointerDown(out var screenPos))
             {
                 if (IsPointerOverUI()) return; // el toque era para un botón/slider: no tocar la selección
+                if (TryBeginStairsHandleDrag(screenPos)) return;
 
                 PoolPoint closest = null;
                 float closestDist = handleTapRadiusPixels;
@@ -379,7 +384,18 @@ namespace PoolCreator
                 {
                     // Si ya estaba seleccionado no lo quitamos: permite arrastrar el grupo
                     // entero sin perder la selección al volver a tocar uno de sus puntos.
-                    if (!_selected.Contains(closest)) AddToSelection(closest);
+                    if (_stairsEditing)
+                    {
+                        // Editando escaleras: el punto tocado pasa a ser la única selección y la
+                        // escalera se coloca centrada en él (si no había, se crea una de esquina).
+                        if (!(_selected.Count == 1 && _selected[0] == closest))
+                        {
+                            DeselectAll();
+                            AddToSelection(closest);
+                        }
+                        PlaceStairsAtSelectedPoint();
+                    }
+                    else if (!_selected.Contains(closest)) AddToSelection(closest);
 
                     _isDragging = RaycastGround(screenPos, out _lastDragWorldPoint);
                     if (_isDragging)
@@ -393,6 +409,9 @@ namespace PoolCreator
                     }
                     return;
                 }
+
+                // Editando escaleras: tocar cerca de un lado coloca la escalera en ese punto del lado.
+                if (_stairsEditing && TryPlaceStairsOnEdge(screenPos)) return;
 
                 // Toque en vacío: deseleccionar todo
                 DeselectAll();
@@ -509,7 +528,9 @@ namespace PoolCreator
             if (stairsGenerator != null)
             {
                 stairsGenerator.Generate(contour, samplesPerSegment, meshGenerator != null ? meshGenerator.depth : defaultDepth);
-                if (stairsGenerator.hasStairs) onStairsMaxLengthChanged?.Invoke(stairsGenerator.MaxLength);
+                if (stairsGenerator.HasStairs) onStairsMaxLengthChanged?.Invoke(stairsGenerator.MaxLength);
+                RefreshStairsHandles();
+                NotifyStairsProfile(); // la altura de peldaño depende de la profundidad
             }
         }
 
@@ -707,19 +728,7 @@ namespace PoolCreator
             SetDepthValue(preset.depth);
             ClosePool(); // la damos por cerrada directamente: recalcula tangentes y genera mesh/corona/trazo
 
-            if (preset.stairs.hasStairs)
-            {
-                var st = EnsureStairsGenerator();
-                st.startParam = preset.stairs.startParam;
-                st.length = preset.stairs.length;
-                st.stepCount = Mathf.Max(1, preset.stairs.stepCount);
-                st.riserHeight = preset.stairs.riserHeight;
-                st.treadDepth = preset.stairs.treadDepth;
-                st.hasStairs = true;
-                RebuildMesh();
-                onStairsChanged?.Invoke(true);
-                onStairsPositionChanged?.Invoke(st.GetStartFraction());
-            }
+            LoadStairsFromPreset(preset);
         }
 
         /// <summary>
@@ -750,18 +759,7 @@ namespace PoolCreator
                     roundness = _points[i].roundness
                 };
             }
-            if (stairsGenerator != null && stairsGenerator.hasStairs)
-            {
-                preset.stairs = new PoolPreset.StairsData
-                {
-                    hasStairs = true,
-                    startParam = stairsGenerator.startParam,
-                    length = stairsGenerator.length,
-                    stepCount = stairsGenerator.stepCount,
-                    riserHeight = stairsGenerator.riserHeight,
-                    treadDepth = stairsGenerator.treadDepth
-                };
-            }
+            SaveStairsToPreset(preset);
 
             const string folder = "Assets/PoolPresets";
             if (!AssetDatabase.IsValidFolder(folder))
@@ -789,122 +787,9 @@ namespace PoolCreator
             SetPoolVisible(true); // por si se reinicia estando oculta a la espera de colocación en AR
             if (contourLine != null) contourLine.Clear();
             if (coronaGenerator != null) coronaGenerator.Clear();
-            if (stairsGenerator != null)
-            {
-                bool had = stairsGenerator.hasStairs;
-                stairsGenerator.hasStairs = false;
-                stairsGenerator.Clear();
-                if (had) onStairsChanged?.Invoke(false);
-            }
+            ClearAllStairs();
             
             NotifySelectionChanged();
-        }
-
-        // ---------- Escalera de obra ----------
-
-        bool CanEditStairs => _mode == Mode.Editing && _points.Count >= 3;
-        bool HasStairs => stairsGenerator != null && stairsGenerator.hasStairs;
-
-        /// <summary>Crea el GameObject de la escalera si no hay ninguno asignado.</summary>
-        PoolStairsGenerator EnsureStairsGenerator()
-        {
-            if (stairsGenerator != null) return stairsGenerator;
-
-            var go = new GameObject("PoolStairs");
-            if (meshGenerator != null) go.layer = meshGenerator.gameObject.layer;
-            go.AddComponent<MeshFilter>();
-            var mr = go.AddComponent<MeshRenderer>();
-            var poolRenderer = meshGenerator != null ? meshGenerator.GetComponent<MeshRenderer>() : null;
-            if (poolRenderer != null) mr.sharedMaterial = poolRenderer.sharedMaterial;
-            stairsGenerator = go.AddComponent<PoolStairsGenerator>();
-            return stairsGenerator;
-        }
-
-        /// <summary>
-        /// Añade una escalera de obra a la piscina ya cerrada. Si hay un punto seleccionado, la
-        /// escalera se centra en él (así se ve cómo dobla la esquina); si no, empieza en el primer
-        /// punto. Botón de UI "Añadir escalera".
-        /// </summary>
-        public void AddStairs()
-        {
-            if (!CanEditStairs) return;
-            var st = EnsureStairsGenerator();
-            st.hasStairs = true;
-            RebuildMesh(); // primero, para que la escalera conozca el contorno actual
-
-            int idx = _selected.Count > 0 ? _points.IndexOf(_selected[0]) : 0;
-            if (_selected.Count > 0 && idx >= 0) st.CenterOnParam(idx);
-            else st.startParam = 0f;
-            st.Rebuild();
-
-            onStairsChanged?.Invoke(true);
-            onStairsPositionChanged?.Invoke(st.GetStartFraction());
-            onStairsMaxLengthChanged?.Invoke(st.MaxLength);
-        }
-
-        /// <summary>Quita la escalera (botón "Quitar escalera").</summary>
-        public void RemoveStairs()
-        {
-            if (!HasStairs) return;
-            stairsGenerator.hasStairs = false;
-            stairsGenerator.Rebuild();
-            onStairsChanged?.Invoke(false);
-        }
-
-        /// <summary>Añade la escalera si no la hay y la quita si ya la hay (un único botón).</summary>
-        public void ToggleStairs()
-        {
-            if (HasStairs) RemoveStairs();
-            else AddStairs();
-        }
-
-        /// <summary>Largada de la escalera en metros, medida siguiendo la pared (slider OnValueChanged).</summary>
-        public void SetStairsLength(float meters)
-        {
-            if (!HasStairs) return;
-            stairsGenerator.SetLength(meters);
-        }
-
-        /// <summary>Dónde empieza la escalera, como fracción 0..1 del perímetro (slider OnValueChanged).</summary>
-        public void SetStairsPosition(float fraction01)
-        {
-            if (!HasStairs) return;
-            stairsGenerator.SetStartFraction(fraction01);
-        }
-
-        /// <summary>Centra la escalera en el primer punto seleccionado (botón "Escalera aquí").</summary>
-        public void CenterStairsOnSelectedPoint()
-        {
-            if (!HasStairs || _selected.Count == 0) return;
-            int idx = _points.IndexOf(_selected[0]);
-            if (idx < 0) return;
-            stairsGenerator.CenterOnParam(idx);
-            stairsGenerator.Rebuild();
-            onStairsPositionChanged?.Invoke(stairsGenerator.GetStartFraction());
-        }
-
-        /// <summary>Número de peldaños (slider con Whole Numbers). Si no caben en la profundidad, se recortan solos.</summary>
-        public void SetStairsStepCount(float count)
-        {
-            if (!HasStairs) return;
-            stairsGenerator.stepCount = Mathf.Max(1, Mathf.RoundToInt(count));
-            stairsGenerator.Rebuild();
-        }
-
-        /// <summary>Fondo de cada peldaño (huella), en metros.</summary>
-        public void SetStairsTreadDepth(float meters)
-        {
-            if (!HasStairs) return;
-            stairsGenerator.treadDepth = Mathf.Max(0.05f, meters);
-            stairsGenerator.Rebuild();
-        }
-
-        /// <summary>Altura de cada peldaño (tabica), en metros.</summary>
-        public void SetStairsRiserHeight(float meters)
-        {
-            if (!HasStairs) return;
-            stairsGenerator.riserHeight = Mathf.Max(0.02f, meters);
-            stairsGenerator.Rebuild();
         }
 
         public int GetMode()
